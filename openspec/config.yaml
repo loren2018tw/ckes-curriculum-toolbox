@@ -1,0 +1,28 @@
+schema: spec-driven
+
+context: |
+  語言：中文（繁體）
+  1. 所有產出的文件內容（含 spec.md, design.md, proposal.md, tasks.md）必須以「繁體中文 (Traditional Chinese)」撰寫。
+  2. 針對 OpenSpec 內定義的關鍵字（如：ADDED, MODIFIED, REMOVED, Scenario, Given, When, Then）應保留英文。
+  3. 技術專有名詞、程式碼變數名稱、API 路徑應保留英文原名。
+  4. 其餘功能描述、邏輯說明、任務清單必須轉換為自然、專業的繁體中文。
+  5. 避免使用簡體中文詞彙（例如：使用「檔案」而非「文件」、「程式」而非「軟件」）。
+
+# Project context (optional)
+# This is shown to AI when creating artifacts.
+# Add your tech stack, conventions, style guides, domain knowledge, etc.
+# Example:
+#   context: |
+#     Tech stack: TypeScript, React, Node.js
+#     We use conventional commits
+#     Domain: e-commerce platform
+
+# Per-artifact rules (optional)
+# Add custom rules for specific artifacts.
+# Example:
+#   rules:
+#     proposal:
+#       - Keep proposals under 500 words
+#       - Always include a "Non-goals" section
+#     tasks:
+#       - Break tasks into chunks of max 2 hours
