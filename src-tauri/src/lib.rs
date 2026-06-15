@@ -483,10 +483,7 @@ fn get_db_path(app_handle: &tauri::AppHandle) -> PathBuf {
 }
 
 #[tauri::command]
-fn backup_database(
-    app_handle: tauri::AppHandle,
-    folder_path: String,
-) -> Result<String, String> {
+fn backup_database(app_handle: tauri::AppHandle, folder_path: String) -> Result<String, String> {
     let folder = PathBuf::from(folder_path);
     if !folder.exists() {
         return Err("指定的備份資料夾不存在".to_string());
@@ -523,8 +520,8 @@ fn backup_database(
     if config_path.exists() {
         zip.start_file("config.yaml", options)
             .map_err(|e| format!("寫入設定檔到封存失敗: {}", e))?;
-        let mut config_file = File::open(&config_path)
-            .map_err(|e| format!("開啟設定檔失敗: {}", e))?;
+        let mut config_file =
+            File::open(&config_path).map_err(|e| format!("開啟設定檔失敗: {}", e))?;
         std::io::copy(&mut config_file, &mut zip)
             .map_err(|e| format!("複製設定檔到封存失敗: {}", e))?;
     }
@@ -568,7 +565,9 @@ fn restore_database(
     let mut archive = zip::ZipArchive::new(file).map_err(|e| format!("解析備份封存失敗: {}", e))?;
 
     for i in 0..archive.len() {
-        let mut entry = archive.by_index(i).map_err(|e| format!("讀取封存項目失敗: {}", e))?;
+        let mut entry = archive
+            .by_index(i)
+            .map_err(|e| format!("讀取封存項目失敗: {}", e))?;
         let entry_path = restore_dir.join(entry.name());
         if let Some(parent) = entry_path.parent() {
             fs::create_dir_all(parent).map_err(|e| format!("建立解壓目錄失敗: {}", e))?;
@@ -600,12 +599,11 @@ fn restore_database(
         if config_path.exists() {
             fs::remove_file(&config_path).map_err(|e| format!("移除目前設定檔失敗: {}", e))?;
         }
-        fs::copy(&restored_config, &config_path)
-            .map_err(|e| format!("覆蓋設定檔失敗: {}", e))?;
+        fs::copy(&restored_config, &config_path).map_err(|e| format!("覆蓋設定檔失敗: {}", e))?;
     }
 
-    let restored_conn = Connection::open(&db_path)
-        .map_err(|e| format!("重新開啟還原後資料庫失敗: {}", e))?;
+    let restored_conn =
+        Connection::open(&db_path).map_err(|e| format!("重新開啟還原後資料庫失敗: {}", e))?;
     migrate_db(&restored_conn)?;
 
     let mut current_conn = state.lock().map_err(|e| e.to_string())?;
