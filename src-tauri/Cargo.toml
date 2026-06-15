@@ -23,9 +23,10 @@ tauri-plugin-dialog = "2"
 tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-rusqlite = { version = "0.39.0", features = ["bundled"] }
+rusqlite = { version = "0.39.0", features = ["bundled", "backup"] }
 serde_yaml = "0.9.34"
 reqwest = { version = "0.13.2", features = ["blocking", "json", "form"] }
 spreadsheet-ods = "1.0.4"
 chrono = "0.4"
 dirs = "4"
+zip = "2"

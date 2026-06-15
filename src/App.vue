@@ -3,6 +3,7 @@ import { ref, onMounted, watch } from "vue";
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import { getVersion } from "@tauri-apps/api/app";
+import { confirm, message, open } from "@tauri-apps/plugin-dialog";
 import router from "./router";
 
 const drawer = ref(true);
@@ -23,6 +24,86 @@ function applyFontScale(scale: number) {
     "--app-font-scale",
     scale.toString(),
   );
+}
+
+async function backupDatabaseFromMenu() {
+  try {
+    const folder = await open({
+      directory: true,
+      multiple: false,
+      title: "選擇資料庫備份位置",
+    });
+
+    if (!folder || Array.isArray(folder)) return;
+
+    const outputPath = await invoke<string>("backup_database", {
+      folderPath: folder,
+    });
+
+    const backupFileName =
+      outputPath.split(/[\\/]/).filter(Boolean).pop() ?? outputPath;
+    const backupFolder =
+      outputPath.split(/[\\/]/).slice(0, -1).join("/") || folder;
+
+    await message(
+      `資料庫備份完成。\n備份位置：${backupFolder}\n備份檔名：${backupFileName}`,
+      {
+        title: "備份完成",
+        kind: "info",
+      },
+    );
+  } catch (error) {
+    console.error("資料庫備份失敗:", error);
+    await message(`資料庫備份失敗：${String(error)}`, {
+      title: "備份失敗",
+      kind: "error",
+    });
+  }
+}
+
+async function restoreDatabaseFromMenu() {
+  try {
+    const confirmed = await confirm(
+      "還原資料庫會覆蓋目前資料庫內容，且此動作無法復原。是否繼續？",
+      {
+        title: "還原資料庫警告",
+        kind: "warning",
+      },
+    );
+
+    if (!confirmed) return;
+
+    const backupFile = await open({
+      directory: false,
+      multiple: false,
+      title: "選擇資料庫備份檔",
+      filters: [
+        {
+          name: "資料庫備份封存",
+          extensions: ["zip"],
+        },
+      ],
+    });
+
+    if (!backupFile || Array.isArray(backupFile)) return;
+
+    await invoke("restore_database", {
+      backupFilePath: backupFile,
+    });
+
+    await message(`資料庫還原完成。\n來源檔案：${backupFile}`, {
+      title: "還原完成",
+      kind: "info",
+    });
+
+    window.location.reload();
+  } catch (error) {
+    console.error("資料庫還原失敗:", error);
+    await message(`資料庫還原失敗：${String(error)}`, {
+      title: "還原失敗",
+      kind: "error",
+    });
+  }
 }
 
 onMounted(async () => {
@@ -49,6 +130,15 @@ onMounted(async () => {
   // 監聽關於對話框事件
   await listen("open-about", () => {
     showAbout.value = true;
+  });
+
+  // 監聽原生選單的資料庫備份/還原
+  await listen("open-db-backup", async () => {
+    await backupDatabaseFromMenu();
+  });
+
+  await listen("open-db-restore", async () => {
+    await restoreDatabaseFromMenu();
   });
 });
 

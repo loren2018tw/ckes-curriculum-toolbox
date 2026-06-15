@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use spreadsheet_ods::{read_ods, write_ods, Length, Sheet, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
+use std::fs::File;
 use std::path::PathBuf;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::Emitter;
@@ -471,6 +472,148 @@ fn get_config_path(app_handle: &tauri::AppHandle) -> PathBuf {
         .app_local_data_dir()
         .expect("failed to get app_local_data_dir")
         .join("config.yaml")
+}
+
+fn get_db_path(app_handle: &tauri::AppHandle) -> PathBuf {
+    app_handle
+        .path()
+        .app_local_data_dir()
+        .expect("failed to get app_local_data_dir")
+        .join("ckes_curriculum.db")
+}
+
+#[tauri::command]
+fn backup_database(
+    app_handle: tauri::AppHandle,
+    folder_path: String,
+) -> Result<String, String> {
+    let folder = PathBuf::from(folder_path);
+    if !folder.exists() {
+        return Err("指定的備份資料夾不存在".to_string());
+    }
+    if !folder.is_dir() {
+        return Err("備份位置必須為資料夾".to_string());
+    }
+
+    let app_data_dir = app_handle
+        .path()
+        .app_local_data_dir()
+        .expect("failed to get app_local_data_dir");
+    let db_path = app_data_dir.join("ckes_curriculum.db");
+    let config_path = app_data_dir.join("config.yaml");
+
+    if !db_path.exists() {
+        return Err("目前沒有可備份的資料庫檔案".to_string());
+    }
+
+    let timestamp = chrono::Local::now().format("%Y%m%d%H%M%S").to_string();
+    let backup_path = folder.join(format!("ckes_curriculum_backup_{}.zip", timestamp));
+
+    let file = File::create(&backup_path).map_err(|e| format!("建立備份封存檔失敗: {}", e))?;
+    let mut zip = zip::ZipWriter::new(file);
+    let options = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated)
+        .compression_level(Some(9));
+
+    zip.start_file("ckes_curriculum.db", options)
+        .map_err(|e| format!("寫入資料庫檔到封存失敗: {}", e))?;
+    let mut db_file = File::open(&db_path).map_err(|e| format!("開啟資料庫檔失敗: {}", e))?;
+    std::io::copy(&mut db_file, &mut zip).map_err(|e| format!("複製資料庫檔到封存失敗: {}", e))?;
+
+    if config_path.exists() {
+        zip.start_file("config.yaml", options)
+            .map_err(|e| format!("寫入設定檔到封存失敗: {}", e))?;
+        let mut config_file = File::open(&config_path)
+            .map_err(|e| format!("開啟設定檔失敗: {}", e))?;
+        std::io::copy(&mut config_file, &mut zip)
+            .map_err(|e| format!("複製設定檔到封存失敗: {}", e))?;
+    }
+
+    zip.finish().map_err(|e| format!("完成封存失敗: {}", e))?;
+
+    Ok(backup_path.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+fn restore_database(
+    app_handle: tauri::AppHandle,
+    state: tauri::State<'_, std::sync::Mutex<rusqlite::Connection>>,
+    backup_file_path: String,
+) -> Result<(), String> {
+    let backup_path = PathBuf::from(&backup_file_path);
+    if !backup_path.exists() {
+        return Err("找不到指定的備份檔案".to_string());
+    }
+    if !backup_path.is_file() {
+        return Err("還原來源必須是檔案".to_string());
+    }
+
+    let app_data_dir = app_handle
+        .path()
+        .app_local_data_dir()
+        .expect("failed to get app_local_data_dir");
+    let db_path = get_db_path(&app_handle);
+    let config_path = app_data_dir.join("config.yaml");
+    let restore_dir = app_data_dir.join(format!(
+        "restore_temp_{}",
+        chrono::Local::now().format("%Y%m%d%H%M%S")
+    ));
+
+    if restore_dir.exists() {
+        fs::remove_dir_all(&restore_dir).map_err(|e| format!("清理暫存目錄失敗: {}", e))?;
+    }
+    fs::create_dir_all(&restore_dir).map_err(|e| format!("建立暫存目錄失敗: {}", e))?;
+
+    let file = File::open(&backup_path).map_err(|e| format!("開啟備份封存失敗: {}", e))?;
+    let mut archive = zip::ZipArchive::new(file).map_err(|e| format!("解析備份封存失敗: {}", e))?;
+
+    for i in 0..archive.len() {
+        let mut entry = archive.by_index(i).map_err(|e| format!("讀取封存項目失敗: {}", e))?;
+        let entry_path = restore_dir.join(entry.name());
+        if let Some(parent) = entry_path.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("建立解壓目錄失敗: {}", e))?;
+        }
+        if entry.name().ends_with('/') {
+            continue;
+        }
+        let mut out = File::create(&entry_path).map_err(|e| format!("建立解壓檔案失敗: {}", e))?;
+        std::io::copy(&mut entry, &mut out).map_err(|e| format!("解壓檔案失敗: {}", e))?;
+    }
+
+    let restored_db = restore_dir.join("ckes_curriculum.db");
+    let restored_config = restore_dir.join("config.yaml");
+    if !restored_db.exists() {
+        return Err("備份封存中缺少資料庫檔案".to_string());
+    }
+
+    {
+        let _guard = state.lock().map_err(|e| e.to_string())?;
+        drop(_guard);
+    }
+
+    if db_path.exists() {
+        fs::remove_file(&db_path).map_err(|e| format!("移除目前資料庫失敗: {}", e))?;
+    }
+    fs::copy(&restored_db, &db_path).map_err(|e| format!("覆蓋資料庫失敗: {}", e))?;
+
+    if restored_config.exists() {
+        if config_path.exists() {
+            fs::remove_file(&config_path).map_err(|e| format!("移除目前設定檔失敗: {}", e))?;
+        }
+        fs::copy(&restored_config, &config_path)
+            .map_err(|e| format!("覆蓋設定檔失敗: {}", e))?;
+    }
+
+    let restored_conn = Connection::open(&db_path)
+        .map_err(|e| format!("重新開啟還原後資料庫失敗: {}", e))?;
+    migrate_db(&restored_conn)?;
+
+    let mut current_conn = state.lock().map_err(|e| e.to_string())?;
+    *current_conn = restored_conn;
+
+    fs::remove_dir_all(&restore_dir).map_err(|e| format!("清理暫存檔失敗: {}", e))?;
+
+    Ok(())
 }
 
 fn get_schema_version(conn: &Connection) -> Result<i32, String> {
@@ -3668,13 +3811,24 @@ pub fn run() {
             )?;
             let settings_item =
                 MenuItem::with_id(app, "app_settings", "程式設定(&S)", true, None::<&str>)?;
+            let db_backup_item =
+                MenuItem::with_id(app, "db_backup", "資料庫備份(&B)", true, None::<&str>)?;
+            let db_restore_item =
+                MenuItem::with_id(app, "db_restore", "還原資料庫(&R)", true, None::<&str>)?;
             let separator = PredefinedMenuItem::separator(app)?;
             let about_item = MenuItem::with_id(app, "about", "關於(&A)", true, None::<&str>)?;
             let help_submenu = Submenu::with_items(
                 app,
                 "幫助(&H)",
                 true,
-                &[&update_data_item, &settings_item, &separator, &about_item],
+                &[
+                    &update_data_item,
+                    &settings_item,
+                    &db_backup_item,
+                    &db_restore_item,
+                    &separator,
+                    &about_item,
+                ],
             )?;
             let menu = Menu::with_items(app, &[&help_submenu])?;
             app.set_menu(menu)?;
@@ -3699,11 +3853,17 @@ pub fn run() {
                 });
             } else if event.id() == "app_settings" {
                 let _ = app_handle.emit("open-settings", ());
+            } else if event.id() == "db_backup" {
+                let _ = app_handle.emit("open-db-backup", ());
+            } else if event.id() == "db_restore" {
+                let _ = app_handle.emit("open-db-restore", ());
             } else if event.id() == "about" {
                 let _ = app_handle.emit("open-about", ());
             }
         })
         .invoke_handler(tauri::generate_handler![
+            backup_database,
+            restore_database,
             get_school_summary,
             get_settings,
             save_settings,

@@ -324,6 +324,7 @@ async function loadScheduleForTeacher(
 // 教師派代對話框處理
 const assignmentWarningDialog = ref(false);
 const quickAddMode = ref(false);
+const skipSubstituteTeacherFilter = ref(false);
 const scheduleForAssignment = ref<ScheduleItem[]>([]);
 const assignmentWarningMessage = ref("");
 const dialogDateMenuOpen = ref(false);
@@ -500,6 +501,7 @@ watch(
   ],
   () => {
     if (!assignmentDialog.value) return;
+    if (skipSubstituteTeacherFilter.value) return;
     const currentSubId = editedSubstitute.value.substitute_teacher_id;
     if (!currentSubId) return;
 
@@ -565,6 +567,10 @@ watch(
 );
 
 const filteredSubstituteTeachers = computed(() => {
+  if (skipSubstituteTeacherFilter.value) {
+    return teachers.value;
+  }
+
   const originalTeacherId = editedSubstitute.value.original_teacher_id;
   return teachers.value.filter((t) => {
     // 排除原教師本人
@@ -595,6 +601,7 @@ const quickAddScheduleSummary = computed(() => {
 
 function openAddAssignment(isQuick: boolean = false) {
   quickAddMode.value = isQuick;
+  skipSubstituteTeacherFilter.value = false;
   isAssignmentEdit.value = false;
   const todayObj = new Date();
   const todayText = `${todayObj.getFullYear()}-${String(todayObj.getMonth() + 1).padStart(2, "0")}-${String(todayObj.getDate()).padStart(2, "0")}`;
@@ -617,6 +624,7 @@ function openAddAssignment(isQuick: boolean = false) {
 
 function openEditAssignment(item: SubstituteDetail) {
   quickAddMode.value = false;
+  skipSubstituteTeacherFilter.value = false;
   isAssignmentEdit.value = true;
   editedSubstitute.value = {
     substitute_id: item.substitute_id,
@@ -1813,6 +1821,12 @@ onMounted(() => {
                   :menu-props="{ maxHeight: 300 }"
                   class="mb-4"
                 ></v-autocomplete>
+                <v-checkbox
+                  v-model="skipSubstituteTeacherFilter"
+                  label="不做代課教師課務篩選"
+                  density="comfortable"
+                  hide-details
+                ></v-checkbox>
               </v-col>
               <v-col cols="12" sm="6">
                 <v-text-field
