@@ -585,10 +585,13 @@ fn restore_database(
         return Err("備份封存中缺少資料庫檔案".to_string());
     }
 
-    {
-        let _guard = state.lock().map_err(|e| e.to_string())?;
-        drop(_guard);
-    }
+    let mut current_conn = state.lock().map_err(|e| e.to_string())?;
+    let old_conn = std::mem::replace(
+        &mut *current_conn,
+        Connection::open_in_memory().map_err(|e| format!("建立暫時性資料庫連線失敗: {}", e))?,
+    );
+    drop(current_conn);
+    drop(old_conn);
 
     if db_path.exists() {
         fs::remove_file(&db_path).map_err(|e| format!("移除目前資料庫失敗: {}", e))?;
