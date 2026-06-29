@@ -151,6 +151,7 @@ const editedDailySubstitute = ref<DailySubstitute>({
   remarks: "",
 });
 const dailyDialogDateMenuOpen = ref(false);
+const skipDailySubstituteTeacherFilter = ref(false);
 
 // 代課總覽相關資料
 const overviewSubstitutes = ref<SubstituteDetail[]>([]);
@@ -404,6 +405,7 @@ watch(
     () => teachers.value,
   ],
   async () => {
+    if (skipDailySubstituteTeacherFilter.value) return;
     await updateDailyScheduleBusyTeachers();
 
     const currentSubId = editedDailySubstitute.value.substitute_teacher_id;
@@ -584,6 +586,9 @@ const filteredSubstituteTeachers = computed(() => {
 });
 
 const filteredDailySubstituteTeachers = computed(() => {
+  if (skipDailySubstituteTeacherFilter.value) {
+    return teachers.value;
+  }
   return teachers.value.filter(
     (t) => !dailyScheduleBusyTeacherIds.value.includes(t.teacher_id),
   );
@@ -767,6 +772,7 @@ async function deleteSubstitute() {
 
 function openAddDailySubstitute() {
   isDailyEdit.value = false;
+  skipDailySubstituteTeacherFilter.value = false;
   editedDailySubstitute.value = {
     substitute_date: dailyStartDate.value || formattedToday,
     original_teacher_id: undefined,
@@ -780,6 +786,7 @@ function openAddDailySubstitute() {
 
 function openEditDailySubstitute(item: DailySubstituteDetail) {
   isDailyEdit.value = true;
+  skipDailySubstituteTeacherFilter.value = false;
   editedDailySubstitute.value = {
     daily_substitute_id: item.daily_substitute_id,
     substitute_date: item.substitute_date,
@@ -809,6 +816,11 @@ async function saveDailySubstitute() {
     editedDailySubstitute.value.substitute_date,
   );
   editedDailySubstitute.value.substitute_date = normalizedDate;
+
+  if (skipDailySubstituteTeacherFilter.value) {
+    await saveDailySubstituteDirect();
+    return;
+  }
 
   const originalTeacherId = editedDailySubstitute.value.original_teacher_id;
   const substituteTeacherId = editedDailySubstitute.value.substitute_teacher_id;
@@ -915,6 +927,10 @@ async function saveDailySubstitute() {
     }
   }
 
+  await saveDailySubstituteDirect();
+}
+
+async function saveDailySubstituteDirect() {
   try {
     if (isDailyEdit.value) {
       await invoke("update_daily_substitute", {
@@ -2019,6 +2035,13 @@ onMounted(() => {
                 :menu-props="{ maxHeight: 300 }"
                 class="mb-4"
               ></v-autocomplete>
+              <v-checkbox
+                v-model="skipDailySubstituteTeacherFilter"
+                label="不做代課教師課務篩選"
+                density="comfortable"
+                hide-details
+                class="mt-2"
+              ></v-checkbox>
             </v-col>
             <v-col cols="12">
               <v-textarea
