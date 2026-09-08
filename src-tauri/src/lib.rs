@@ -242,11 +242,22 @@ fn do_update_school_data(app_handle: &tauri::AppHandle) -> Result<(), Box<dyn st
     drop(student_stmt);
     drop(status_stmt);
 
-    // 課表更新
-    tx.execute(
-        "DELETE FROM Schedule WHERE class_id IN (SELECT class_id FROM Class WHERE semester_id = ?1)",
-        rusqlite::params![semester_id],
-    )?;
+    // 課表更新：課表無歷史保存用途，同步時全量取代
+    replace_schedule(&tx, semester_id, data.schedule)?;
+
+    tx.commit()?;
+    Ok(())
+}
+
+/// 課表更新：課表無歷史保存用途，同步時全量取代。
+/// 先清除全庫課表（避免舊學期課表殘留混入派代判斷），
+/// 再依 (grade, class_name) 對照重建該學期的課表。
+fn replace_schedule(
+    tx: &rusqlite::Transaction,
+    semester_id: i32,
+    schedule_items: Vec<ScheduleData>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    tx.execute("DELETE FROM Schedule", [])?;
 
     let mut class_id_map: HashMap<(i32, String), i32> = HashMap::new();
     let mut stmt =
@@ -269,7 +280,7 @@ fn do_update_school_data(app_handle: &tauri::AppHandle) -> Result<(), Box<dyn st
          VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
     )?;
 
-    for s in data.schedule {
+    for s in schedule_items {
         if let Some(&class_id) = class_id_map.get(&(s.grade, s.class_name.clone())) {
             schedule_stmt.execute(rusqlite::params![
                 class_id,
@@ -283,7 +294,6 @@ fn do_update_school_data(app_handle: &tauri::AppHandle) -> Result<(), Box<dyn st
     }
     drop(schedule_stmt);
 
-    tx.commit()?;
     Ok(())
 }
 
@@ -3769,6 +3779,121 @@ mod tests {
 
         // 5 筆資料列自第 4 列開始，資料範圍應為 D4:D8，不能包含第 9 列合計列
         assert_eq!(sheet.formula(8, 3), Some(&"of:=SUM([.D4:.D8])".to_string()));
+    }
+
+    #[test]
+    fn test_replace_schedule_wipes_old_semester() {
+        let mut conn = Connection::open_in_memory().expect("應可建立記憶體資料庫");
+        conn.execute_batch(
+            "CREATE TABLE Semester (semester_id INTEGER PRIMARY KEY AUTOINCREMENT, academic_year INTEGER NOT NULL, semester INTEGER NOT NULL, UNIQUE (academic_year, semester));
+             CREATE TABLE Class (
+               class_id INTEGER PRIMARY KEY AUTOINCREMENT,
+               semester_id INTEGER NOT NULL,
+               grade INTEGER NOT NULL,
+               class_name TEXT NOT NULL
+             );
+             CREATE TABLE Schedule (
+               schedule_id INTEGER PRIMARY KEY AUTOINCREMENT,
+               class_id INT NOT NULL,
+               subject VARCHAR(50),
+               teacher_id VARCHAR(50),
+               day_of_week INT NOT NULL,
+               section INT NOT NULL,
+               special_room VARCHAR(50),
+               CONSTRAINT uk_class_day_section UNIQUE (class_id, day_of_week, section)
+             );",
+        )
+        .expect("應可建立測試資料表");
+
+        conn.execute(
+            "INSERT INTO Semester (academic_year, semester) VALUES (?1, ?2)",
+            params![114, 2],
+        )
+        .expect("應可新增舊學期");
+        conn.execute(
+            "INSERT INTO Semester (academic_year, semester) VALUES (?1, ?2)",
+            params![115, 1],
+        )
+        .expect("應可新增新學期");
+
+        let old_semester_id: i32 = conn
+            .query_row(
+                "SELECT semester_id FROM Semester WHERE academic_year = 114 AND semester = 2",
+                [],
+                |row| row.get(0),
+            )
+            .expect("讀取舊學期");
+        let new_semester_id: i32 = conn
+            .query_row(
+                "SELECT semester_id FROM Semester WHERE academic_year = 115 AND semester = 1",
+                [],
+                |row| row.get(0),
+            )
+            .expect("讀取新學期");
+
+        // 舊學期與新學期各有班級與課表
+        conn.execute(
+            "INSERT INTO Class (semester_id, grade, class_name) VALUES (?1, ?2, ?3)",
+            params![old_semester_id, 3, "甲"],
+        )
+        .expect("應可新增舊學期班級");
+        let old_class_id: i32 = conn
+            .query_row(
+                "SELECT class_id FROM Class WHERE semester_id = ?1",
+                params![old_semester_id],
+                |row| row.get(0),
+            )
+            .expect("讀取舊學期班級");
+        conn.execute(
+            "INSERT INTO Schedule (class_id, subject, teacher_id, day_of_week, section) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![old_class_id, "國文", "t01", 1, 1],
+        )
+        .expect("應可新增舊學期課表");
+
+        let tx = conn.transaction().expect("開啟同步交易");
+        tx.execute(
+            "INSERT INTO Class (semester_id, grade, class_name) VALUES (?1, ?2, ?3)",
+            rusqlite::params![new_semester_id, 4, "乙"],
+        )
+        .expect("應可新增新學期班級");
+
+        // 同步新學期課表
+        replace_schedule(&tx, new_semester_id, vec![
+            ScheduleData {
+                grade: 4,
+                class_name: "乙".to_string(),
+                day_of_week: 2,
+                section: 2,
+                subject: "數學".to_string(),
+                special_room: None::<String>,
+                teacher_account: Some("t02".to_string()),
+            },
+        ])
+        .expect("課表更新應成功");
+        tx.commit().expect("同步交易提交應成功");
+
+        // 舊學期課表應被清除，全庫僅存新學期課表
+        let schedule_count: i32 = conn
+            .query_row("SELECT COUNT(*) FROM Schedule", [], |row| row.get(0))
+            .expect("查詢課表總數");
+        assert_eq!(schedule_count, 1);
+
+        let remaining_class_id: i32 = conn
+            .query_row("SELECT class_id FROM Schedule LIMIT 1", [], |row| row.get(0))
+            .expect("查詢殘留課表班級");
+        let new_class_id: i32 = conn
+            .query_row(
+                "SELECT class_id FROM Class WHERE semester_id = ?1",
+                params![new_semester_id],
+                |row| row.get(0),
+            )
+            .expect("讀取新學期班級");
+        assert_eq!(remaining_class_id, new_class_id);
+
+        let subject: String = conn
+            .query_row("SELECT subject FROM Schedule LIMIT 1", [], |row| row.get(0))
+            .expect("查詢殘留課表科目");
+        assert_eq!(subject, "數學");
     }
 }
 
