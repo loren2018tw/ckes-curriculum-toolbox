@@ -175,9 +175,8 @@ fn do_update_school_data(app_handle: &tauri::AppHandle) -> Result<(), Box<dyn st
         |row| row.get(0),
     )?;
 
-    tx.execute("UPDATE Teacher SET employment_status = 0", [])?;
+    tx.execute("UPDATE Teacher SET employment_status = 1", [])?;
 
-    // User logic condition: "如果已有教師資料，則更新教師資料，並將 employment_status 設定為 1"
     let mut stmt = tx.prepare(
         "INSERT INTO Teacher (teacher_id, name, id_code, job_title, employment_status)
          VALUES (?1, ?2, ?3, ?4, 0)
